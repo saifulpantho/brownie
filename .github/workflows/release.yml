@@ -1,0 +1,60 @@
+name: Release
+
+# Runs on every push and pull request: PHP syntax check on the supported PHP versions.
+# On a version tag (v1.2.3): also builds brownie.zip + brownie.zip.sha256 and publishes them as a PRE-RELEASE.
+# Pre-releases are ignored by Brownie's updater (it reads releases/latest), so sites only update
+# after you mark the release as a full release on GitHub.
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: [ '8.0', '8.3', '8.4' ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - name: PHP syntax check
+        run: php -l brownie.php
+
+  release:
+    needs: lint
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check plugin version matches tag
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          HEADER=$(grep -m1 -oP '^\s*\*\s*Version:\s*\K[0-9A-Za-z.\-]+' brownie.php)
+          CONST=$(grep -m1 -oP "define\( 'BROWNIE_VERSION', '\K[^']+" brownie.php)
+          echo "tag=$TAG header=$HEADER const=$CONST"
+          test "$TAG" = "$HEADER" && test "$TAG" = "$CONST"
+      - name: Build zip
+        run: |
+          mkdir -p build/brownie
+          cp brownie.php README.md build/brownie/
+          cd build && zip -r brownie.zip brownie && sha256sum brownie.zip > brownie.zip.sha256
+      - name: Publish pre-release (skipped if the release already exists)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; not changing it."
+            exit 0
+          fi
+          NOTES=$(awk "/^## ${GITHUB_REF_NAME#v}/{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gh release create "$GITHUB_REF_NAME" build/brownie.zip build/brownie.zip.sha256 \
+            --prerelease --title "Brownie ${GITHUB_REF_NAME#v}" --notes "$NOTES"

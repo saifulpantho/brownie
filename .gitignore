@@ -1,0 +1,6 @@
+*.zip
+*.sha256
+/build/
+/tests/site/
+.DS_Store
+Thumbs.db
