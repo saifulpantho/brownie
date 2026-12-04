@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0
+- **Fix:** AI connection tokens (`brn1_...`) work again on WordPress 6.8 and newer. Before this, every token was refused with `brownie_invalid_token`.
+- **New look:** night-sky header with the Brownie icon, pill tabs, softer cards, pop-up messages, "Copied" feedback, folding sections. Colours live in one block at the top of `assets/admin.css`. Loads only on Brownie screens.
+- **Plugin split into files:** `brownie.php` + `includes/` (one file per part) + `assets/`.
+- **Tools:** collapsible boxes with an on/off switch in each header, a switch per tool, full descriptions, presets (Read-only, SEO only, Everything) and live search.
+- **Home:** Getting started checklist and three number tiles (changes this week, connected AIs, tools on).
+- **Connections:** cards for each connected AI (last used, "Not used for 90+ days" flag, a warning when a token was rejected), a "Connect an AI" wizard (Claude Code, Claude Desktop, Codex, DSH, Other app) with one thing to copy, a live 60-second pairing status, and the old manual setup under Advanced.
+- **Activity log:** "Who" filter.
+- **Alt text:** the images tool accepts up to 100 images per call (was 20), so big jobs need fewer approvals.
+- **Security (from 2.4.1):** Brownie tokens and Brownie Application Passwords only work on Brownie's own REST routes; HTTP pairing only on local/private sites; MCP batches capped at 20; AI changes can no longer be labelled "Manual"; Windows support in the skill scripts.
+
 ## 2.3.0 — first public release
 - New admin layout: 12 menu items became 6 — Home, SEO & Health, Tools, Activity log, Connections, Settings — with tabs.
 - Tools: every tool has a **Try it** button (replaces "Run a tool"). Editors see switched-off or paused tools greyed out with the reason.

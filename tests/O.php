@@ -46,7 +46,7 @@ $cases=[
  ['SEO & Health','Brownie_Admin::render_seo_health_page','brownie-seo','business','Business info','brownie_info'],
  ['Activity log','Brownie_Admin::render_log_page','brownie-log','changes','Changes','No log entries found|Download CSV'],
  ['Activity log','Brownie_Admin::render_log_page','brownie-log','reports','Reports','Load Report'],
- ['Connections','Brownie_Admin_Screens_C::render_connections_page','brownie-connect','ai','AI connections','Step 1: Choose or Create an AI User'],
+ ['Connections','Brownie_Admin_Screens_C::render_connections_page','brownie-connect','ai','AI connections','Your connected AIs|Connect an AI'],
  ['Connections','Brownie_Admin_Screens_C::render_connections_page','brownie-connect','plugins','Companion plugins','Approved Plugins'],
 ];
 foreach($cases as $c){
@@ -142,7 +142,8 @@ delete_transient('brownie_revoke_confirm_'.$uid_admin);
 list($h,$w)=o_render('Brownie_Admin_Screens_D::render_settings_page',['page'=>'brownie-settings']);
 t('O5b Settings has no Approved Plugins, still has form', strpos($h,'Approved Plugins')===false && strpos($h,'brownie-approved-plugins')===false && strpos($h,'save_settings')!==false && empty($w), $w);
 list($h,$w)=o_render('Brownie_Admin_Screens_C::render_connections_page',['page'=>'brownie-connect']);
-t('O5c AI tab has Connected AIs panel', strpos($h,'brownie-connected-ais')!==false, '');
+// Connections AI tab shows the 'Your connected AIs' section: cards or the empty state, plus the Connect an AI wizard.
+t('O5c AI tab has Your connected AIs section', strpos($h,'Your connected AIs')!==false && (strpos($h,'brownie-conn-list')!==false || strpos($h,'brownie-conn-empty')!==false) && strpos($h,'id="brownie-conn-wizard"')!==false, '');
 $s['approved_plugins']=['test-companion/test-companion.php']; brownie_update_settings($s); reload_registry();
 
 /* ---------- O6 no old slug links ---------- */

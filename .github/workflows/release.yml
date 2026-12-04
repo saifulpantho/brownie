@@ -26,8 +26,8 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           coverage: none
-      - name: PHP syntax check
-        run: php -l brownie.php
+      - name: PHP syntax check (main file and every file in includes/)
+        run: for f in brownie.php includes/*.php; do php -l "$f" || exit 1; done
 
   release:
     needs: lint
@@ -44,8 +44,9 @@ jobs:
           test "$TAG" = "$HEADER" && test "$TAG" = "$CONST"
       - name: Build zip
         run: |
+          # The upload folder holds only what WordPress needs: main file, includes/ and assets/.
           mkdir -p build/brownie
-          cp brownie.php README.md build/brownie/
+          cp -r brownie.php includes assets build/brownie/
           cd build && zip -r brownie.zip brownie && sha256sum brownie.zip > brownie.zip.sha256
       - name: Publish pre-release (skipped if the release already exists)
         env:

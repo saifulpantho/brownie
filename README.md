@@ -35,14 +35,14 @@ Full list: [docs/tools.md](docs/tools.md).
 
 1. Download `brownie.zip` from the [latest release](https://github.com/Saifulpantho/brownie/releases/latest).
 2. In WordPress: **Plugins → Add New → Upload Plugin**, choose the zip, activate.
-3. Go to **Brownie → Connections** and follow the steps to connect your AI (one-time pairing key or Application Password).
+3. Go to **Brownie → Connections**, click **+ Connect an AI**, pick your AI (Claude Code, Claude Desktop, Codex, DSH or another app) and follow its steps.
 4. Turn tools on or off in **Brownie → Tools**.
 
 Updates appear in **Plugins** like any other plugin (each download is checked with SHA-256).
 
 ## The admin at a glance
 
-**Home** (status, Pause/Resume, things that need attention) · **SEO & Health** · **Tools** (Try it) · **Activity log** (changes with Undo, reports) · **Connections** (AI connections, companion plugins) · **Settings**
+**Home** (Getting started checklist, status, Pause/Resume, things that need attention) · **SEO & Health** · **Tools** (switches, presets, Try it) · **Activity log** (changes with Undo, reports) · **Connections** (AI connections, companion plugins) · **Settings**
 
 ## Documentation
 

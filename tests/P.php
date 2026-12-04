@@ -56,6 +56,16 @@ function p_setup($paused=false){
 	$s=brownie_get_settings(); foreach(Brownie_Registry::get_tool_ids() as $i) $s['tools'][$i]=true; $s['paused']=$paused; brownie_update_settings($s); reload_registry();
 	brownie_update_guard(brownie_default_guard());
 }
+/** XPath for the tool rows only (class brownie-tool-row, not its inner parts). */
+function p_row($id){ return '//div[@id="brownie-tool-'.$id.'"][contains(concat(" ",normalize-space(@class)," ")," brownie-tool-row ")]'; }
+/** Reason text shown in a tool row title ('' when none). */
+function p_reason($x,$id){ $n=$x->query(p_row($id).'//div[contains(@class,"brownie-tool-row-title")]/span[contains(@class,"description")]'); return $n->length?trim($n->item(0)->textContent):''; }
+/** True when the tool row is greyed (unavailable class) and has no working Try it link. */
+function p_row_off($x,$id){ return $x->query(p_row($id).'[contains(@class,"is-unavailable")]')->length===1 && $x->query(p_row($id).'//a[contains(@class,"brownie-try-link")]')->length===0; }
+// Render Home as a user in a fresh PHP process (Brownie caches the connection count once per request).
+function p_home_child($login){ $c=tempnam(sys_get_temp_dir(),'ph').'.php'; file_put_contents($c,'<?php require "/home/claude/wptest/lib.php"; require_once ABSPATH."wp-admin/includes/admin.php"; as_user("'.$login.'"); set_current_screen("toplevel_page_brownie"); $_GET=["page"=>"brownie"]; $_SERVER["REQUEST_METHOD"]="GET"; ob_start(); Brownie_Admin::render_dashboard_page(); echo "\n@@HOME@@".base64_encode(ob_get_clean());'); $o=(string)shell_exec('php '.escapeshellarg($c).' 2>/dev/null'); @unlink($c); return ($q=strpos($o,'@@HOME@@'))!==false ? (string)base64_decode(substr($o,$q+8)) : ''; }
+// Find one Getting started step by its title: returns ['done'=>bool,'links'=>[hrefs]] or null.
+function p_step($h,$title){ $x=p_dom($h); $li=$x->query('//ul[contains(@class,"brownie-steps")]/li[.//strong[normalize-space(.)="'.$title.'"]]'); if(!$li->length) return null; $n=$li->item(0); $links=[]; foreach($x->query('.//a',$n) as $a){ $links[]=$a->getAttribute('href'); } return ['done'=>strpos(' '.$n->getAttribute('class').' ',' is-done ')!==false,'links'=>$links]; }
 function p_dom($h){ libxml_use_internal_errors(true); $d=new DOMDocument(); $d->loadHTML('<?xml encoding="utf-8"?>'.$h); return new DOMXPath($d); }
 $p3phone='555-P3-'.wp_generate_password(5,false,false);
 $first_page=(int)$wpdb->get_var("SELECT ID FROM {$wpdb->posts} WHERE post_type='page' AND post_status='publish' ORDER BY ID LIMIT 1");
@@ -78,7 +88,7 @@ foreach([['try','seo-get'],['tool','seo-get']] as $q){
 	list($h2,$w2)=p_tools([$q[0]=>$q[1]]);
 	$x2=p_dom($h2);
 	$ok= $x2->query('//div[@id="brownie-try-seo-get"]//form')->length===1
-	  && $x2->query('//details[@id="brownie-tool-seo-get"][@open]')->length===1
+	  && $x2->query('//details[contains(@class,"brownie-tool-box")][@open]'.p_row('seo-get'))->length===1
 	  && $x2->query('//div[@id="brownie-try-seo-get"]//input[@name="tool"][@value="seo-get"]')->length===1
 	  && $x2->query('//div[@id="brownie-try-seo-get"]//button[@value="run"]')->length===1
 	  && $x2->query('//div[contains(@id,"brownie-try-")]')->length===1; // only one open at a time
@@ -93,32 +103,38 @@ t('P1h unknown try id renders list without form', strpos($h2,'id="brownie-try-')
 $s=brownie_get_settings(); $s['tools']['ping']=false; brownie_update_settings($s); reload_registry();
 as_user('editor1');
 list($h,$w)=p_tools([]); $x=p_dom($h);
-$ping_reason=$x->query('//details[@id="brownie-tool-ping"]//span[contains(@class,"brownie-tool-reason")]');
-t('P1i editor: switched-off tool greyed with "Switched off by admin", no Try it', $ping_reason->length===1 && trim($ping_reason->item(0)->textContent)==='Switched off by admin' && $x->query('//details[@id="brownie-tool-ping"]//a[contains(@class,"brownie-try-link")]')->length===0 && strpos($x->query('//details[@id="brownie-tool-ping"]')->item(0)->getAttribute('style'),'opacity')!==false, $ping_reason->length?$ping_reason->item(0)->textContent:'none');
-t('P1j editor: available tool still has Try it; no switches / Save / Turn back on', $x->query('//details[@id="brownie-tool-seo-get"]//a[contains(@class,"brownie-try-link")]')->length===1 && strpos($h,'name="tools[')===false && strpos($h,'Save Tool Switches')===false && strpos($h,'enable_tool')===false && strpos($h,'brownie-tool-switches')===false, '');
+// Switched-off tool row: greyed (is-unavailable), reason text, no Try it link.
+t('P1i editor: switched-off tool greyed with "Switched off by admin", no Try it', p_reason($x,'ping')==='Switched off by admin' && p_row_off($x,'ping'), p_reason($x,'ping'));
+// Available tool keeps its Try it link; editor sees no switches, Save button or Turn on button.
+t('P1j editor: available tool still has Try it; no switches / Save / Turn on', $x->query(p_row('seo-get').'//a[contains(@class,"brownie-try-link")]')->length===1 && strpos($h,'name="tools[')===false && strpos($h,'Save Tool Switches')===false && strpos($h,'enable_tool')===false && strpos($h,'brownie-tool-switches')===false, '');
 $n_editor=0; foreach($all_tools as $tl){ if(current_user_can($tl['capability'])) $n_editor++; }
-t('P1k editor: only tools with their capability are listed', $x->query('//details[starts-with(@id,"brownie-tool-")]')->length===$n_editor && $n_editor<=count($all_tools), ['rows'=>$x->query('//details[starts-with(@id,"brownie-tool-")]')->length,'n'=>$n_editor]);
+// Only tool rows (class brownie-tool-row) are counted, not the grid/search elements that share the id prefix.
+$rows_n=$x->query('//div[starts-with(@id,"brownie-tool-")][contains(concat(" ",normalize-space(@class)," ")," brownie-tool-row ")]')->length;
+t('P1k editor: only tools with their capability are listed', $rows_n===$n_editor && $n_editor<=count($all_tools), ['rows'=>$rows_n,'n'=>$n_editor]);
 // editor opening a switched-off tool: no form, reason shown
 list($h2,$w2)=p_tools(['try'=>'ping']);
 t('P1l editor ?try=<switched-off tool> shows the reason, no form', strpos($h2,'brownie-try-ping')===false || (strpos($h2,'cannot be used right now')!==false && p_dom($h2)->query('//div[@id="brownie-try-ping"]//form')->length===0), '');
 // Admin sees greyed + disabled button for the switched-off tool
 as_user('admin');
 list($h,$w)=p_tools([]); $x=p_dom($h);
-t('P1m admin: switched-off tool shown with reason and disabled Try it', $x->query('//details[@id="brownie-tool-ping"]//span[contains(@class,"brownie-try-disabled")]')->length===1 && $x->query('//details[@id="brownie-tool-ping"]//a[contains(@class,"brownie-try-link")]')->length===0, '');
+// Admin view of a switched-off tool: greyed row with the reason and a disabled (non-link) Try it.
+t('P1m admin: switched-off tool shown with reason and disabled Try it', p_row_off($x,'ping') && p_reason($x,'ping')==='Switched off by admin' && $x->query(p_row('ping').'//span[contains(concat(" ",@class," ")," disabled ")][@aria-disabled="true"]')->length===1, '');
 // Paused: write tools blocked with reason
 p_setup(true);
 as_user('editor1'); list($h,$w)=p_tools([]); $x=p_dom($h);
-$r1=$x->query('//details[@id="brownie-tool-seo-update"]//span[contains(@class,"brownie-tool-reason")]');
-$r2=$x->query('//details[@id="brownie-tool-seo-get"]//a[contains(@class,"brownie-try-link")]');
-t('P1n paused: editor sees "Brownie is paused" on write tools, read tools still usable', $r1->length===1 && trim($r1->item(0)->textContent)==='Brownie is paused' && $x->query('//details[@id="brownie-tool-seo-update"]//a[contains(@class,"brownie-try-link")]')->length===0 && $r2->length===1, '');
+$r1=p_reason($x,'seo-update');
+$r2=$x->query(p_row('seo-get').'//a[contains(@class,"brownie-try-link")]');
+t('P1n paused: editor sees "Brownie is paused" on write tools, read tools still usable', $r1==='Brownie is paused' && p_row_off($x,'seo-update') && $r2->length===1, $r1);
 // Guard-disabled
 p_setup(false);
 $g=brownie_default_guard(); $g['disabled']['ping']=['reason'=>'errors','message'=>'too many errors','time'=>gmdate('Y-m-d H:i:s')]; brownie_update_guard($g);
 as_user('editor1'); list($h,$w)=p_tools([]); $x=p_dom($h);
-$r=$x->query('//details[@id="brownie-tool-ping"]//span[contains(@class,"brownie-tool-reason")]');
-t('P1o guard-disabled: editor sees "Turned off by self-protection", no Try it', $r->length===1 && trim($r->item(0)->textContent)==='Turned off by self-protection' && $x->query('//details[@id="brownie-tool-ping"]//a[contains(@class,"brownie-try-link")]')->length===0, '');
+$r=p_reason($x,'ping');
+t('P1o guard-disabled: editor sees "Turned off by self-protection", no Try it', $r==='Turned off by self-protection' && p_row_off($x,'ping'), $r);
 as_user('admin'); list($h,$w)=p_tools([]);
-t('P1p admin: guard row has Turn back on (outside the switches form, no nesting)', strpos($h,'Turn back on')!==false && strpos($h,'id="brownie-enable-ping"')!==false && p_form_depth($h)===1, '');
+// Guard row for an admin: a Turn on button tied (form attribute) to its own hidden enable form, forms never nested.
+$x=p_dom($h); $eb=$x->query('//button[@form="brownie-enable-ping"]');
+t('P1p admin: guard row has Turn on (own enable form outside the switches form, no nesting)', $eb->length===1 && trim($eb->item(0)->textContent)==='Turn on' && $x->query('//form[@id="brownie-enable-ping"]//input[@name="brownie_action"][@value="enable_tool"]')->length===1 && p_form_depth($h)===1, '');
 p_setup(false);
 
 /* ---------- P2 Try it execution ---------- */
@@ -217,14 +233,14 @@ p_setup(); p_reset();
 $wpdb->query("DELETE FROM ".brownie_table_jobs());
 as_user('admin'); list($h,$w)=p_home();
 $pos=function($needle) use($h){ return strpos($h,$needle); };
-t('P4a admin Home: Status + Pause button, Needs attention green line, Connected AIs, Last 5 Jobs', $pos('Pause Brownie')!==false && $pos('Nothing needs attention.')!==false && $pos('Calls today')!==false && $pos('Manage connections')!==false && $pos('Last 5 Jobs')!==false && $pos('See all activity')!==false && empty($w), ['w'=>$w]);
+t('P4a admin Home: Status + Pause button, Needs attention green line, tiles with Connected AIs, Manage connections link, Last 5 Jobs', $pos('Pause Brownie')!==false && $pos('Nothing needs attention.')!==false && $pos('brownie-tile-label">Connected AIs')!==false && $pos('Manage connections')!==false && $pos('Last 5 Jobs')!==false && $pos('See all activity')!==false && $pos('Calls today')===false && empty($w), ['w'=>$w]);
 t('P4b admin Home: Speed meter, Environment, Self-Test are gone', strpos($h,'Speed meter')===false && strpos($h,'Environment')===false && strpos($h,'Self-Test')===false && strpos($h,'Run self-test')===false, '');
-t('P4c admin Home order: Status < first AI card < Needs attention < Connected AIs < Last 5 Jobs', $pos('>Status<')<$pos('Connect your first AI') && $pos('Connect your first AI')<$pos('Needs attention') && $pos('Needs attention')<$pos('Connected AIs') && $pos('Connected AIs')<$pos('Last 5 Jobs'), [$pos('>Status<'),$pos('Connect your first AI'),$pos('Needs attention'),$pos('Connected AIs'),$pos('Last 5 Jobs')]);
+t('P4c admin Home order: Getting started < tiles < Status < Needs attention < Last 5 Jobs', $pos('brownie-getting-started')!==false && $pos('brownie-getting-started')<$pos('brownie-tiles') && $pos('brownie-tiles')<$pos('>Status<') && $pos('>Status<')<$pos('Needs attention') && $pos('Needs attention')<$pos('Last 5 Jobs'), [$pos('brownie-getting-started'),$pos('brownie-tiles'),$pos('>Status<'),$pos('Needs attention'),$pos('Last 5 Jobs')]);
 $tx=p_text($h);
-t('P4d admin with no AI: first-run card links to Connections ai tab and shows the Tools line under it', strpos($h,'admin.php?page=brownie-connect&#038;tab=ai')!==false && strpos($tx,"No AI is connected yet. You can still use Brownie's tools yourself in Tools →")!==false && strpos($h,'page=brownie-tools')!==false, '');
+t('P4d admin with no AI: Getting started step "Connect an AI" is not done and links to the Connections page; no old first-run card', ($st=p_step(p_home_child('admin'),'Connect an AI'))!==null && $st['done']===false && count(array_filter($st['links'],function($u){ return strpos($u,'page=brownie-connect')!==false; }))===1 && strpos($h,'Connect your first AI')===false, '');
 t('P4e Status card: Pause Brownie is a nonce POST form (toggle_pause)', strpos($h,'name="brownie_action" value="toggle_pause"')!==false && strpos($h,'name="_wpnonce"')!==false, '');
 as_user('editor1'); list($h,$w)=p_home(); $tx=p_text($h);
-t('P4f editor with no AI: exact line, link to Tools, no first-run card', strpos($tx,"No AI is connected yet. You can still use Brownie's tools yourself in Tools →")!==false && strpos($h,'Connect your first AI')===false && preg_match('/href="[^"]*page=brownie-tools"[^>]*>Tools →</',$h)===1, '');
+t('P4f editor with no AI: no Manage connections link, See all activity link, no old first-run card or line', strpos($h,'Manage connections')===false && strpos($h,'See all activity')!==false && strpos($h,'Connect your first AI')===false && strpos($tx,'No AI is connected yet')===false && empty($w), ['w'=>$w]);
 t('P4g editor Home: no Pause/Resume, no Connected AIs block, no self-test, still Needs attention + jobs', strpos($h,'Pause Brownie')===false && strpos($h,'Resume Brownie')===false && strpos($h,'toggle_pause')===false && strpos($h,'Calls today')===false && strpos($h,'Manage connections')===false && strpos($h,'Self-Test')===false && strpos($h,'Nothing needs attention.')!==false && strpos($h,'Last 5 Jobs')!==false && strpos($h,'Working')!==false && empty($w), ['w'=>$w]);
 // Needs attention content
 $g=brownie_default_guard();
@@ -254,8 +270,14 @@ brownie_update_guard(brownie_default_guard());
 $wpdb->query($wpdb->prepare("DELETE FROM ".brownie_table_jobs()." WHERE job_id IN (%s,%s)",$jf,$jo));
 // Connected AI present: first-run line disappears
 $pw_user=get_user_by('login','admin')->ID; $created=WP_Application_Passwords::create_new_application_password($pw_user,['name'=>'Brownie AI','app_id'=>BROWNIE_DSH_APP_ID]);
-as_user('admin'); list($h,$w)=p_home();
-t('P4n with a connected AI: no first-run card/line, cards show Connections 1', strpos($h,'Connect your first AI')===false && strpos($h,'No AI is connected yet')===false && preg_match('/<h3>Connections<\/h3><strong>1<\/strong>/',$h)===1, '');
+// Brownie caches the connection count once per request, so Home is rendered in a fresh PHP process (child) after the password exists.
+$child=tempnam(sys_get_temp_dir(),'p4n').'.php';
+file_put_contents($child,'<?php require "/home/claude/wptest/lib.php"; require_once ABSPATH."wp-admin/includes/admin.php"; as_user("admin"); set_current_screen("toplevel_page_brownie"); $_GET=["page"=>"brownie"]; $_SERVER["REQUEST_METHOD"]="GET"; ob_start(); Brownie_Admin::render_dashboard_page(); echo "\n@@HOME@@".base64_encode(ob_get_clean());');
+$out=(string)shell_exec('php '.escapeshellarg($child).' 2>/dev/null'); @unlink($child);
+$h=($p=strpos($out,'@@HOME@@'))!==false ? (string)base64_decode(substr($out,$p+8)) : '';
+$st=p_step($h,'Connect an AI');
+// With a connected AI: Getting started step "Connect an AI" is done (no button) and the Connected AIs tile shows 1.
+t('P4n with a connected AI: "Connect an AI" step done, tile Connected AIs shows 1', $h!=='' && $st!==null && $st['done']===true && $st['links']===[] && strpos($h,'Connect your first AI')===false && preg_match('/brownie-tile-num">1<\/span><span class="brownie-tile-label">Connected AIs</',$h)===1, $h===''?'child render failed':'');
 if(!is_wp_error($created)) WP_Application_Passwords::delete_application_password($pw_user,$created[1]['uuid']);
 foreach($saved_pw as $uid=>$m){ update_user_meta($uid,'_application_passwords',$m); }
 p_reset();
@@ -273,7 +295,7 @@ foreach($fields as $tab=>$mine){
 list($h,$w)=p_settings('safety'); t('P5b safety tab has the Speed meter', strpos($h,'Speed meter')!==false && strpos($h,'Changes this minute:')!==false && strpos($h,'Changes this hour:')!==false, '');
 list($h,$w)=p_settings('advanced'); t('P5c advanced tab has Environment + Self-Test + Run self-test', strpos($h,'Environment')!==false && strpos($h,'Version:')!==false && strpos($h,BROWNIE_VERSION)!==false && strpos($h,'Self-Test')!==false && strpos($h,'Run self-test')!==false && strpos($h,'Self-Test Results')===false, '');
 list($h,$w)=p_settings('general'); t('P5d general tab has no Speed meter/Environment/Self-Test', strpos($h,'Speed meter')===false && strpos($h,'Environment')===false && strpos($h,'Self-Test')===false, '');
-foreach([[],['tab'=>'nonsense']] as $_x){ list($h,$w)=p_render('Brownie_Admin_Screens_D::render_settings_page',['page'=>'brownie-settings']+$_x); t('P5e settings default tab is General '.json_encode($_x), strpos($h,'name="alert_email"')!==false && strpos($h,'class="nav-tab nav-tab-active">General<')!==false, ''); }
+foreach([[],['tab'=>'nonsense']] as $_x){ list($h,$w)=p_render('Brownie_Admin_Screens_D::render_settings_page',['page'=>'brownie-settings']+$_x); t('P5e settings default tab is General '.json_encode($_x), strpos($h,'name="alert_email"')!==false && preg_match('/class="nav-tab nav-tab-active"[^>]*>General</',$h)===1, ''); }
 // Saves only touch their own group
 $S=function(){ return brownie_get_settings(); };
 $s=$S(); $s['log_404']=false; $s['auto_purge']=true; $s['editors_php_errors']=true; $s['alert_email']='keep@example.com'; $s['rate_per_minute']=77; $s['rate_per_hour']=777; $s['retention_days']=33; $s['remove_data_on_uninstall']=true; $s['trusted_proxy_header']='x_forwarded_for'; brownie_update_settings($s);
@@ -322,19 +344,26 @@ $s=$S(); $s['rate_per_minute']=120; $s['rate_per_hour']=1000; $s['retention_days
 /* ---------- P6 Connections AI tab: Connected AIs panel first ---------- */
 as_user('admin'); p_reset();
 list($h,$w)=p_render('Brownie_Admin_Screens_C::render_connections_page',['page'=>'brownie-connect','tab'=>'ai']);
-$pp=strpos($h,'id="brownie-connected-ais"'); $s1=strpos($h,'Step 1');
-t('P6a Connections ai tab: Connected AIs panel comes before Step 1', $pp!==false && $s1!==false && $pp<$s1 && substr_count($h,'id="brownie-connected-ais"')===1 && empty($w), [$pp,$s1,'w'=>$w]);
-t('P6b panel still has cards, history, note and the proxy hint links to Settings -> Advanced', strpos($h,'Recent access history')!==false && strpos($h,'Calls in the last 7 days')!==false && strpos($h,'Call counts start with Brownie 2.1.0')!==false && strpos($h,'page=brownie-settings&#038;tab=advanced')!==false, '');
-t('P6c Step 2 / Step 3 / DSH boxes still present, panel not duplicated at the bottom', strpos($h,'Step 2')!==false && strpos($h,'Step 3')!==false && strpos($h,'Connect Brownie for DSH')!==false && strrpos($h,'Connected AIs')<strpos($h,'Step 1'), '');
+$pp=strpos($h,'Your connected AIs'); $s1=strpos($h,'id="brownie-conn-wizard"');
+// The connected-AIs section (heading + cards or empty state) comes first, once, before the Connect an AI wizard.
+t('P6a Connections ai tab: Your connected AIs section comes before the Connect an AI wizard', $pp!==false && $s1!==false && $pp<$s1 && substr_count($h,'Your connected AIs')===1 && empty($w), [$pp,$s1,'w'=>$w]);
+// Cards or the empty state, the history block with its note, and the proxy hint linking to Settings -> Advanced.
+t('P6b connected AIs section has cards or empty state, history, note and the proxy hint links to Settings -> Advanced', (strpos($h,'brownie-conn-list')!==false || strpos($h,'brownie-conn-empty')!==false) && strpos($h,'Recent access history')!==false && strpos($h,'are not verified identities')!==false && strpos($h,'page=brownie-settings&#038;tab=advanced')!==false, '');
+// Wizard offers the five AI choices; the Advanced fold holds the manual setup (user picker, token form with old POST names, test form).
+$x6=p_dom($h); $choices=[]; foreach($x6->query('//details[@id="brownie-conn-wizard"]//input[@name="brownie_conn_ai"]/@value') as $v) $choices[]=$v->nodeValue;
+$adv='//details[@id="brownie-conn-advanced"]';
+$pw_form_ok = !(function_exists('wp_is_application_passwords_available') && wp_is_application_passwords_available()) || $x6->query($adv.'//form//input[@name="brownie_connect_action"][@value="create_app_pw"]')->length===1;
+t('P6c wizard has the five choices; Advanced fold has the manual setup form (create_app_pw, test_connection)', $choices===['claude-code','claude-desktop','codex','dsh','other'] && $x6->query($adv.'//select[@name="connect_user_id"]')->length===1 && $pw_form_ok && $x6->query($adv.'//form//input[@name="brownie_connect_action"][@value="test_connection"]')->length===1, $choices);
 // Secrets / results are rendered in the same response (no redirect). Application Passwords are unavailable over http in the test site,
 // so use the Test connection result box (same mechanism: rendered in the POST response, after the panel).
 $uid_sel=get_user_by('login','admin')->ID;
 list($h,$w)=p_render('Brownie_Admin_Screens_C::render_connections_page',['page'=>'brownie-connect','tab'=>'ai','connect_user_id'=>$uid_sel],['brownie_connect_action'=>'test_connection','connect_user_id'=>$uid_sel,'_wpnonce'=>wp_create_nonce('brownie_connect_test_'.$uid_sel)]);
-t('P6d POST result (Connection Test Result) rendered in the same response, after the panel', strpos($h,'Connection Test Result')!==false && strpos($h,'&quot;ok&quot;: true')!==false && strpos($h,'id="brownie-connected-ais"')<strpos($h,'Connection Test Result') && empty($w), $w);
+t('P6d POST result (Connection Test Result) rendered in the same response, after the connected-AIs section', strpos($h,'Connection Test Result')!==false && strpos($h,'&quot;ok&quot;: true')!==false && strpos($h,'Your connected AIs')!==false && strpos($h,'Your connected AIs')<strpos($h,'Connection Test Result') && empty($w), $w);
 t('P6e connections ai tab renders no redirect/headers (output present)', strlen($h)>3000, strlen($h));
 
 /* ---------- P7 misc ---------- */
-t('P7a version is 2.3.0 (header + constant)', BROWNIE_VERSION==='2.3.0' && preg_match('/^ \* Version: 2\.3\.0$/m',file_get_contents(WP_PLUGIN_DIR.'/brownie/brownie.php'))===1, BROWNIE_VERSION);
+// Plugin header version equals the BROWNIE_VERSION constant.
+t('P7a version: header matches BROWNIE_VERSION constant', preg_match('/^ \* Version: (.+)$/m',file_get_contents(WP_PLUGIN_DIR.'/brownie/brownie.php'),$vm)===1 && trim($vm[1])===BROWNIE_VERSION, BROWNIE_VERSION);
 t('P7b render_run_page removed (Run a tool lives in Tools)', !method_exists('Brownie_Admin','render_run_page'), '');
 // leave the site in a clean, unpaused state
 p_setup(false); p_reset();
